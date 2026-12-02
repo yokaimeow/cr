@@ -58,9 +58,13 @@ The image declares and defaults to the ports a DERP relay must accept:
 They are set in three places so clients and scanners see the same contract:
 `EXPOSE 80/tcp`, `EXPOSE 443/tcp`, `EXPOSE 3478/udp`; the `DERPER_FIREWALL_TCP` /
 `DERPER_FIREWALL_UDP` environment variables baked into the image metadata; and the
-default command `derper -a :443 -http-port 80 -stun-port 3478 -stun`.
+defaults `DERP_ADDR=:443`, `DERP_HTTP_PORT=80`, `DERP_STUN=true`.
 `verify-image.sh` starts the container and fails the workflow if any of the three
 listeners is missing.
+
+UDP/3478 is fixed: derper's `-stun-port` is always 3478, so `DERP_STUN=false` is
+the only way to drop it. Setting `DERP_HTTP_PORT=-1` drops TCP/80 (then no ACME
+HTTP-01 challenge is possible).
 
 Open them on the host as well:
 
@@ -81,17 +85,44 @@ echo "$GITHUB_TOKEN" | docker login ghcr.io -u <your-user> --password-stdin
 
 docker run -d --name derper --restart unless-stopped \
   -p 80:80 -p 443:443 -p 3478:3478/udp \
-  -v derper-data:/var/lib/derper \
-  -v derper-certs:/root/.cache/tailscale \
-  ghcr.io/yokaimeow/derper:latest \
-  -a :443 -http-port 80 -stun-port 3478 -stun \
-  -hostname derp.example.com -c /var/lib/derper/derper.key
+  -e DERP_DOMAIN=derp.example.com \
+  -v derper-certs:/app/certs \
+  ghcr.io/yokaimeow/derper:latest
 ```
 
-`-hostname` must be a DNS name that points at the host (it is used for the ACME
-certificate). Put `/var/lib/derper` on a volume so the node key survives restarts,
-and persist `/root/.cache/tailscale` so certificates are not re-issued on every
-container recreation.
+`DERP_DOMAIN` must be a DNS name that points at the host; it is what the ACME
+certificate is issued for. `/app/certs` holds both the certificates and the node
+key (`derper.key`), so one volume keeps the relay's identity and avoids
+re-issuing certificates on every container recreation.
+
+Passing flags instead of variables still works and bypasses the environment
+entirely, which is handy for one-off overrides or `--version`:
+
+```bash
+docker run --rm ghcr.io/yokaimeow/derper:latest --version
+```
+
+## Environment variables
+
+The entrypoint translates these into derper flags. All of them have defaults, so
+an unconfigured container still starts.
+
+| Variable | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `DERP_DOMAIN` | yes | `your-hostname.com` | Relay hostname; ACME issues the certificate for it. |
+| `DERP_CERT_DIR` | no | `/app/certs` | Certificate and node-key directory. |
+| `DERP_CERT_MODE` | no | `letsencrypt` | `manual` or `letsencrypt`. |
+| `DERP_ADDR` | no | `:443` | Listen address. Port 443 (or `-certmode manual`) enables TLS. |
+| `DERP_STUN` | no | `true` | Also run STUN on UDP/3478. |
+| `DERP_HTTP_PORT` | no | `80` | ACME HTTP-01 port; `-1` disables it. |
+| `DERP_VERIFY_CLIENTS` | no | `false` | Verify clients through a local tailscaled instance. |
+
+Booleans accept `1/true/yes/on` (case-insensitive) for true and anything else for
+false. The container logs the resolved command line on startup:
+
+```
+entrypoint: starting: derper -hostname derp.example.com -certmode letsencrypt -certdir /app/certs -a :443 -http-port 80 -stun-port 3478 -c /app/certs/derper.key -stun
+```
 
 ## Manual runs
 
@@ -107,10 +138,11 @@ gh workflow run derper -f version=v1.104.7 -f force=true
 | File | Role |
 | --- | --- |
 | `.github/workflows/derper.yml` | Schedule, jobs, GHCR login, image naming |
-| `Dockerfile` | Build stage (`go install`) + `alpine` runtime, `EXPOSE`, `HEALTHCHECK` |
+| `Dockerfile` | Build stage (`go install`) + `alpine` runtime, `DERP_*` defaults, `EXPOSE`, `HEALTHCHECK` |
+| `docker-entrypoint.sh` | Turns the `DERP_*` variables into derper flags |
 | `build.sh` | Build args, multi-arch `buildx` push, tag layout |
 | `resolve-version.sh` | Newest (or requested) tailscale release, registry existence check |
-| `verify-image.sh` | Runs the image and asserts TCP/80, TCP/443 and UDP/3478 listen |
+| `verify-image.sh` | Runs the image, checks the `DERP_*` defaults, asserts TCP/80, TCP/443 and UDP/3478 listen |
 | `verify-latest.sh` | Asserts `:latest` is the same digest as the version just built |
 | `prune-ghcr.sh` | Deletes stale GHCR package versions through the GitHub API |
 | `record-state.sh` | Daily commit that keeps the schedule enabled |
@@ -124,8 +156,8 @@ gh workflow run derper -f version=v1.104.7 -f force=true
   behaviour for binaries built from the module proxy rather than Tailscale's own
   release pipeline; the code is the tagged release and the image is labelled with
   the exact tag.
-- derper writes its node key to `/var/lib/derper/derper.key` (root default) and its
-  ACME certificates to `/root/.cache/tailscale/derper-certs`; mount both.
+- The node key and the ACME certificates both live in `DERP_CERT_DIR`
+  (`/app/certs`), so one volume mount is enough to persist the relay.
 
 ## Local build
 

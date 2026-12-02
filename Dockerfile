@@ -50,14 +50,32 @@ COPY --from=build /out/derper /usr/local/bin/derper
 ENV DERPER_FIREWALL_TCP="80 443" \
     DERPER_FIREWALL_UDP="3478"
 
-# Defaults: TLS on :443 with ACME, HTTP on :80, STUN on :3478, state under /var/lib/derper.
-# Override by passing -c/--hostname/-a etc. to "docker run <image> <flags>".
-ENTRYPOINT ["/usr/local/bin/derper"]
-CMD ["-a", ":443", "-http-port", "80", "-stun-port", "3478", "-stun", "-c", "/var/lib/derper/derper.key"]
+# Runtime configuration. The entrypoint turns these into derper flags:
+#   DERP_DOMAIN          required by ACME, the relay's public hostname
+#   DERP_CERT_DIR        certificate and node-key storage
+#   DERP_CERT_MODE       manual | letsencrypt
+#   DERP_ADDR            listen address, DERP over TLS on :443
+#   DERP_STUN            also run the STUN server (UDP/3478)
+#   DERP_HTTP_PORT       ACME HTTP-01 listener, -1 disables it
+#   DERP_VERIFY_CLIENTS  verify clients via a local tailscaled instance
+ENV DERP_DOMAIN="your-hostname.com" \
+    DERP_CERT_DIR="/app/certs" \
+    DERP_CERT_MODE="letsencrypt" \
+    DERP_ADDR=":443" \
+    DERP_STUN="true" \
+    DERP_HTTP_PORT="80" \
+    DERP_VERIFY_CLIENTS="false"
+
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+# The entrypoint builds the derper command from the environment above. Passing
+# flags at run time bypasses it: "docker run <image> -hostname derp.example.com".
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 
 EXPOSE 80/tcp
 EXPOSE 443/tcp
 EXPOSE 3478/udp
 
+# Only meaningful while DERP_HTTP_PORT is enabled (the default of 80).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD wget -q -O /dev/null http://127.0.0.1:80/generate_204 || exit 1
+  CMD wget -q -O /dev/null http://127.0.0.1:${DERP_HTTP_PORT:-80}/generate_204 || exit 1

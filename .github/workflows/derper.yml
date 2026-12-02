@@ -12,6 +12,7 @@ on:
     paths:
       - ".github/workflows/derper.yml"
       - "Dockerfile"
+      - "docker-entrypoint.sh"
       - ".dockerignore"
       - "build.sh"
       - "resolve-version.sh"
