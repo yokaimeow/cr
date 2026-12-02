@@ -24,12 +24,22 @@ Rebuilding an older tag by hand (`workflow_dispatch` with `version`) never rolls
 
 ## Image name
 
-The image is `ghcr.io/<owner>/<repo>`, derived from `${GITHUB_REPOSITORY}` —
-the same repository the workflow lives in. For this repo that is
-`ghcr.io/<your-user-or-org>/<your-repo>`. Nothing is pushed to Docker Hub.
+The image is **`ghcr.io/<owner>/derper`** — the package name is pinned to
+`derper` and does not follow the repository name, so cloning or renaming the repo
+does not rename the image. For this repo that is:
 
-No configuration is needed: the workflow authenticates with the built-in
-`GITHUB_TOKEN` and the `packages: write` permission.
+```
+ghcr.io/yokaimeow/derper:v1.104.7
+ghcr.io/yokaimeow/derper:latest
+```
+
+The owner comes from the repository, lower-cased because Docker requires a
+lower-case repository path. To use a different package name, set an
+`IMAGE_PACKAGE` repository variable; the default is `derper`.
+
+No other configuration is needed: the workflow authenticates with the built-in
+`GITHUB_TOKEN` and the `packages: write` permission. Nothing is pushed to
+Docker Hub.
 
 > GHCR packages are **private by default**. If the relay must be pullable without
 > credentials, open the package in *Profile → Packages → derper → Package
@@ -73,7 +83,7 @@ docker run -d --name derper --restart unless-stopped \
   -p 80:80 -p 443:443 -p 3478:3478/udp \
   -v derper-data:/var/lib/derper \
   -v derper-certs:/root/.cache/tailscale \
-  ghcr.io/OWNER/REPO:latest \
+  ghcr.io/yokaimeow/derper:latest \
   -a :443 -http-port 80 -stun-port 3478 -stun \
   -hostname derp.example.com -c /var/lib/derper/derper.key
 ```
@@ -96,7 +106,7 @@ gh workflow run derper -f version=v1.104.7 -f force=true
 
 | File | Role |
 | --- | --- |
-| `.github/workflows/derper.yml` | Schedule, jobs, GHCR login |
+| `.github/workflows/derper.yml` | Schedule, jobs, GHCR login, image naming |
 | `Dockerfile` | Build stage (`go install`) + `alpine` runtime, `EXPOSE`, `HEALTHCHECK` |
 | `build.sh` | Build args, multi-arch `buildx` push, tag layout |
 | `resolve-version.sh` | Newest (or requested) tailscale release, registry existence check |
